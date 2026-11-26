@@ -1,0 +1,8 @@
+with-compiler: ghc-9.14.1
+
+packages:
+    pier
+    pier-core
+
+program-options
+    ghc-options: -Wall -Werror

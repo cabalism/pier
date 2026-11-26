@@ -1,5 +1,5 @@
 .stack-work/
-*.cabal
 _pier/
 stackage/packages.txt
 stackage/pier.yaml
+dist-newstyle/

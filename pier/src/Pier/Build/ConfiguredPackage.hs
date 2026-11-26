@@ -1,24 +1,24 @@
 module Pier.Build.ConfiguredPackage
     ( ConfiguredPackage(..)
     , getConfiguredPackage
-    , targetDepNames
-    , exeDepNames
+    , targetDeps
+    , exeDeps
     ) where
 
 import Data.List (nub)
 import Development.Shake
+import Development.Shake.FilePath ((</>))
 import Distribution.Package
 import Distribution.PackageDescription
-import Distribution.Text (display)
-import Distribution.Version (mkVersion)
+import Distribution.CabalSpecVersion (CabalSpecVersion(..))
+import Distribution.Utils.Path (getSymbolicPath)
 
 import qualified Data.HashMap.Strict as HM
-import qualified Data.Set as Set
+import qualified Distribution.Compat.NonEmptySet as NES
 
 import Pier.Build.Config
-import Pier.Build.Custom
 import Pier.Build.Package
-import Pier.Build.Stackage (Flags, InstalledGhc)
+import Pier.Build.Stackage (Flags)
 import Pier.Core.Artifact
 
 data ConfiguredPackage = ConfiguredPackage
@@ -26,6 +26,9 @@ data ConfiguredPackage = ConfiguredPackage
     , confdSourceDir :: Artifact
     , confdDataFiles :: Maybe Artifact
     , confdExtraSrcFiles  :: [FilePath] -- relative to source dir
+    , confdFlags :: Flags
+    , confdGeneratedSourceDirs :: [Artifact]
+        -- ^ Extra directories of generated modules (see "Pier.Build.Hooks")
     }
 
 instance Package ConfiguredPackage where
@@ -35,67 +38,77 @@ instance Package ConfiguredPackage where
 -- TODO: don't copy everything if configuring a local package?  Or at least
 -- treat deps less coarsely?
 getConfiguredPackage
-    :: PackageName -> Action (Either PackageId ConfiguredPackage)
+    :: PackageName -> Action (Either (PackageId, UnitId) ConfiguredPackage)
 getConfiguredPackage p = do
     conf <- askConfig
     case resolvePackage conf p of
-        Builtin pid -> return $ Left pid
+        Builtin pid uid -> return $ Left (pid, uid)
         Hackage pid flags -> do
             dir <- getPackageSourceDir pid
-            Right . addHappyAlexSourceDirs <$> getConfigured conf flags dir
+            Right <$> getConfigured conf flags dir
         Local dir _ -> Right <$> getConfigured conf HM.empty dir
   where
     getConfigured :: Config -> Flags -> Artifact -> Action ConfiguredPackage
     getConfigured conf flags dir = do
-        (desc, dir') <- configurePackage (plan conf) flags dir
-        datas <- collectDataFiles (configGhc conf) desc dir'
+        (desc, dir', allFlags) <- configurePackage (plan conf) flags dir
+        datas <- collectDataFiles desc dir'
+        -- Besides extra-source-files, also make the data files available
+        -- at build time: Template Haskell splices often embed them.
         extras <- fmap (nub . concat)
                             . mapM (matchArtifactGlob dir')
-                            . extraSrcFiles
-                            $ desc
-        return $ ConfiguredPackage desc dir' datas extras
+                            $ map getSymbolicPath (extraSrcFiles desc)
+                            ++ map getSymbolicPath (extraFiles desc)
+                            ++ map ((getSymbolicPath (dataDir desc) </>)
+                                        . getSymbolicPath)
+                                    (dataFiles desc)
+        return $ ConfiguredPackage desc dir' datas extras allFlags []
 
-targetDepNames :: BuildInfo -> [PackageName]
-targetDepNames bi = [n | Dependency n _ <- targetBuildDepends bi]
+-- | The libraries that a component depends on.
+--
+-- A dependency on a sub-library of the same package may be written either as
+-- @pkg:sublib@ or (the older style) as just @sublib@.
+targetDeps :: PackageDescription -> BuildInfo -> [(PackageName, LibraryName)]
+targetDeps desc bi = nub
+    [ resolveInternal n l
+    | Dependency n _ ls <- targetBuildDepends bi
+    , l <- NES.toList ls
+    ]
+  where
+    subLibNames = [n | LSubLibName n <- map libName (subLibraries desc)]
+    resolveInternal n LMainLibName
+        | n /= packageName desc
+        , let n' = packageNameToUnqualComponentName n
+        , n' `elem` subLibNames
+            = (packageName desc, LSubLibName n')
+    resolveInternal n l = (n, l)
 
 -- | In older versions of Cabal, executables could use packages that were only
 -- explicitly depended on in the library or in other executables.  Some existing
 -- packages still assume this behavior.
-exeDepNames :: PackageDescription -> BuildInfo -> [PackageName]
-exeDepNames desc bi
-    | specVersion desc >= mkVersion [1,8] = targetDepNames bi
-    | otherwise = maybe [] (const [packageName desc]) (library desc)
+exeDeps :: PackageDescription -> BuildInfo -> [(PackageName, LibraryName)]
+exeDeps desc bi
+    | specVersion desc >= CabalSpecV1_8 = targetDeps desc bi
+    | otherwise = maybe [] (const [(packageName desc, LMainLibName)])
+                        (library desc)
                     ++ allDependencies desc
 
-allDependencies :: PackageDescription -> [PackageName]
+allDependencies :: PackageDescription -> [(PackageName, LibraryName)]
 allDependencies desc = let
-    allBis = [libBuildInfo l | Just l <- [library desc]]
+    allBis = map libBuildInfo (allLibraries desc)
                     ++ map buildInfo (executables desc)
                     ++ map testBuildInfo (testSuites desc)
                     ++ map benchmarkBuildInfo (benchmarks desc)
-   in Set.toList . Set.fromList . concatMap targetDepNames $ allBis
-
-addHappyAlexSourceDirs :: ConfiguredPackage -> ConfiguredPackage
-addHappyAlexSourceDirs confd
-    | packageName (confdDesc confd) `elem` map mkPackageName ["happy", "alex"]
-        = confd { confdDesc = addDistSourceDirs $ confdDesc confd }
-    | otherwise = confd
-
-collectDataFiles
-    :: InstalledGhc -> PackageDescription -> Artifact -> Action (Maybe Artifact)
-collectDataFiles ghc desc dir = case display (packageName desc) of
-    "happy" -> Just <$> collectHappyDataFiles ghc dir
-    "alex" -> Just <$> collectAlexDataFiles ghc dir
-    _ -> collectPlainDataFiles desc dir
+   in nub . concatMap (targetDeps desc) $ allBis
 
 -- TODO: should we filter out packages without data-files?
 -- Or short-cut it somewhere else?
-collectPlainDataFiles
+collectDataFiles
     :: PackageDescription -> Artifact -> Action (Maybe Artifact)
-collectPlainDataFiles desc dir = do
-    let inDir = dir /> dataDir desc
+collectDataFiles desc dir = do
+    let inDir = dir /> getSymbolicPath (dataDir desc)
     if null (dataFiles desc)
         then return Nothing
         else Just <$> do
-            files <- concat <$> mapM (matchArtifactGlob inDir) (dataFiles desc)
+            files <- concat <$> mapM (matchArtifactGlob inDir . getSymbolicPath)
+                                    (dataFiles desc)
             groupFiles inDir . map (\x -> (x,x)) $ files

@@ -1,0 +1,13 @@
+# Packages with `build-type: Hooks`, taken from Cabal's test suite
+# (cabal-testsuite/PackageTests/SetupHooks).
+resolver: nightly-2026-11-25
+system-ghc: true
+
+packages:
+  - SetupHooksRuleOrdering
+  - SetupHooksC2HsRules
+
+extra-deps:
+  # Not in the snapshot; needs to match the version of Cabal that comes
+  # with GHC.
+  - Cabal-hooks-3.14

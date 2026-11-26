@@ -32,11 +32,12 @@ project, or alternately [pier itself](pier.yaml).
 ## Status
 Pier is still experimental.  It has been tested on small projects, but not yet used in anger.
 
-Pier is already able to build most the packages in Stackage (specifically, 93% of
-the more than 2300 packages in `lts-12.8`). There is a
+Pier builds many of the packages in current Stackage snapshots, including
+large ones like `lens` and `pandoc`. There is a
 [list of open issues](https://github.com/judah/pier/issues?q=is%3Aissue+is%3Aopen+label%3A%22Build+All+The+Packages%22)
-to increase Pier's coverage.  (Notably, packages with [Custom Setup.hs scripts](https://github.com/judah/pier/issues/22)
-are not supported.)
+to increase Pier's coverage.  Packages with [Custom Setup.hs scripts](https://github.com/judah/pier/issues/22)
+are not supported: their setup script is ignored.  Packages with
+`build-type: Hooks` are supported, as described [below](#how-does-pier-build-packages-with-build-type-hooks).
 
 ## Contents
 
@@ -47,12 +48,12 @@ are not supported.)
 - [Frequently Asked Questions](#frequently-asked-questions)
 
 # Installation
-First clone this repository, and then build and install the `pier` executable using `stack` (version 1.6 or newer):
+First clone this repository, and then build and install the `pier` executable using `cabal` and GHC 9.14:
 
 ```
 git clone https://github.com/judah/pier.git
 cd pier
-stack install
+cabal install pier
 ```
 
 Add `~/.local/bin` to your `$PATH` in order to start using `pier`.  For example, try:
@@ -66,7 +67,7 @@ pier build
 A `pier.yaml` file specifies the configuration of a project.  For example:
 
 ```
-resolver: lts-10.3
+resolver: lts-24.0
 packages:
   - '.'
   - 'foo'
@@ -77,10 +78,10 @@ packages:
 The `resolver` specifies a set of package versions (as well as a version of GHC), using [Stackage](https://stackage.org).  It can be either an LTS or nightly version.  For example:
 
 ```
-resolver: lts-10.3
+resolver: lts-24.0
 ```
 ```
-resolver: nightly-2018-02-10
+resolver: nightly-2026-11-25
 ```
 
 ### packages
@@ -98,13 +99,15 @@ An `extra-deps` section may be used to add new versions of packages from Hackage
 
 ```
 extra-deps:
-  - text-1.2.3.4
-  - shake-0.15
+  - text-2.1.2
+  - shake-0.19.8
 ```
 
+Pier doesn't check version bounds, so it's up to you to choose versions that work together.
+
 ### system-ghc
-By default, pier downloads and installs its own, local copy of GHC from
-`github.com/commercialhaskell`.  To override this behavior and use a GHC that's already
+By default, pier downloads and installs its own, local copy of GHC,
+using the same list of downloads as Stack.  To override this behavior and use a GHC that's already
 installed on the system, set:
 
 ```
@@ -113,7 +116,11 @@ system-ghc: true
 
 This setting will make `pier` look in the `$PATH`
 for a binary named `ghc-VERSION`, where `VERSION` is the version specified in the
-resolver (for example: `ghc-8.2.2`).
+resolver (for example: `ghc-9.12.4`).  It needs to be laid out like GHC's
+relocatable binary distributions (as installed by, for example, `ghcup`).
+
+The packages that come with that GHC are used for anything that the
+resolver doesn't mention.
 
 ### ghc-options
 A list of command-line flags to pass to GHC when compiling packages.  For example:
@@ -259,8 +266,8 @@ If necessary, `pier clean-all` will delete the `_pier` folder (and thus wipe out
 
 `pier` implements nearly all build logic itself, including: configuration, dependency tracking, and invocation of command-line programs such as `ghc` and `ghc-pkg`.  It uses Cabal/Hackage/Stackage in the follow ways:
 
-- Downloads Stackage's build plans from `github.com/commercialhaskell`, and uses them to get the version numbers for the packages in that plan and for GHC.
-- Downloads GHC releases from `github.com/commercialhaskell`, getting the exact download location from a file also hosted there.
+- Downloads Stackage's snapshots from `github.com/commercialhaskell/stackage-snapshots`, and uses them to get the version numbers for the packages in that snapshot and for GHC.
+- Downloads GHC releases, getting the exact download location from a file hosted by `github.com/commercialhaskell/stackage-content`.
 - Downloads individual Haskell packages directly from Hackage.
 - Uses the `Cabal` library to parse the `.cabal` file format for each package.
 
@@ -269,6 +276,22 @@ In particular, it does not:
 - Call the `stack` executable or depend on the `stack` library
 - Call the `cabal` binary
 - Import `Distribution.Simple{.*}` from the `Cabal` library
+
+(The one exception is packages with `build-type: Hooks`; see below.)
+
+### How does `pier` build packages with `build-type: Hooks`?
+
+Such a package has a `SetupHooks.hs` module that can adjust how the package is configured and can declare *pre-build rules*: actions with explicit inputs and outputs that generate source files.
+
+Pier compiles that module, together with the package's `setup-depends`, into a small program.  It runs that program once to configure the package (using Cabal's own configure step) and to list the rules of each component.  Then it runs each rule as a separate command whose inputs are the files that the rule declared.  As a result rules are cached like every other build step: changing a file only reruns the rules that depend on it.
+
+For this to work:
+
+- The package's `setup-depends` need to be buildable.  In particular `Cabal-hooks` isn't in Stackage, so add it to `extra-deps`, with the same version as the `Cabal` library that comes with GHC (for example, `Cabal-hooks-3.14` for GHC 9.12).
+- Rules need to declare everything that they read.
+- Only the hooks for libraries and executables are run, and only generated Haskell modules (those listed in `autogen-modules`) are passed on to the build.  Post-build hooks aren't supported, and install hooks are ignored since Pier doesn't install packages.
+
+See the [hooks-test](hooks-test) folder for some examples.
 
 
 ### I heard you like `pier`, so I built `pier` with `pier`.

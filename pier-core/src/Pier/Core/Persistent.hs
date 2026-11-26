@@ -17,7 +17,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 
 newtype Persistent question = Persistent question
-    deriving (Typeable, Eq, Generic, Hashable, Binary, NFData)
+    deriving (Eq, Generic, Hashable, Binary, NFData)
 
 -- Improve error messages by just forwarding the instance of the
 -- wrapped type.
@@ -25,7 +25,7 @@ instance Show q => Show (Persistent q) where
     show (Persistent q) = show q
 
 newtype PersistentA answer = PersistentA { unPersistentA :: answer }
-    deriving (Show, Typeable, Eq, Generic, Hashable, Binary, NFData)
+    deriving (Show, Eq, Generic, Hashable, Binary, NFData)
 
 type instance RuleResult (Persistent q) = PersistentA (RuleResult q)
 
@@ -33,9 +33,9 @@ addPersistent
     :: (RuleResult q ~ a, ShakeValue q, ShakeValue a)
     => (q -> Action a)
     -> Rules ()
-addPersistent act = addBuiltinRule noLint $ \(Persistent q) old depsChanged
+addPersistent act = addBuiltinRule noLint noIdentity $ \(Persistent q) old mode
                     -> case old of
-    Just old' | not depsChanged
+    Just old' | RunDependenciesSame <- mode
               , Just val <- decode' old'
                     -> return $ RunResult ChangedNothing old' val
     _ -> do
@@ -78,14 +78,14 @@ askPersistents = fmap (map unPersistentA) . apply . map Persistent
 
 
 data Cleaner = Cleaner
-    deriving (Show, Typeable, Eq, Generic, Binary, NFData, Hashable)
+    deriving (Show, Eq, Generic, Binary, NFData, Hashable)
 
 type instance RuleResult Cleaner = ()
 
 cleaning :: Bool -> Rules ()
 cleaning shouldClean = do
     action rerunIfCleaned
-    addBuiltinRule noLint $ \Cleaner _ _ ->
+    addBuiltinRule noLint noIdentity $ \Cleaner _ _ ->
         let change = if shouldClean
                         then ChangedRecomputeDiff
                         else ChangedNothing

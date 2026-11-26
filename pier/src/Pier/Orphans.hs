@@ -9,22 +9,21 @@ import Distribution.PackageDescription
 import Distribution.Utils.ShortText
 import Distribution.Version
 
-import qualified Data.Map as Map
-import qualified Data.Set as Set
+import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
-import qualified Distribution.Text as Cabal
+import qualified Distribution.Parsec as Cabal
 
-instance (Hashable k, Hashable v) => Hashable (Map.Map k v) where
-    hashWithSalt k = hashWithSalt k . Map.toList
-
-instance Hashable a => Hashable (Set.Set a) where
-    hashWithSalt k = hashWithSalt k . Set.toList
+instance (Hashable k, Binary k, Binary v) => Binary (HM.HashMap k v) where
+    put = put . HM.toList
+    get = HM.fromList <$> get
 
 instance Hashable FlagName
 instance Hashable PackageId
 instance Hashable PackageName
 instance Hashable ComponentId
 instance Hashable UnitId
+instance Hashable UnqualComponentName
+instance Hashable LibraryName
 instance Hashable ShortText
 instance Hashable Version
 
@@ -49,11 +48,11 @@ instance FromJSONKey FlagName where
 instance FromJSON PackageIdentifier where
     parseJSON = withText "PackageIdentifier" simpleParser
 
-simpleParser :: Cabal.Text a => T.Text -> Parser a
-simpleParser t = case Cabal.simpleParse (T.unpack t) of
+simpleParser :: Cabal.Parsec a => T.Text -> Parser a
+simpleParser t = case Cabal.simpleParsec (T.unpack t) of
                         Just v -> pure v
                         Nothing -> fail $ "Unable to parse: "
                                             ++ show t
 
-cabalKeyTextParser :: Cabal.Text a => FromJSONKeyFunction a
+cabalKeyTextParser :: Cabal.Parsec a => FromJSONKeyFunction a
 cabalKeyTextParser = FromJSONKeyTextParser simpleParser

@@ -7,11 +7,11 @@ import Data.IORef
 import Data.List.Split (splitOn)
 import Data.Maybe (fromMaybe)
 import Data.Monoid (Last(..))
-import Data.Semigroup (Semigroup, (<>))
 import Development.Shake hiding (command)
 import Development.Shake.FilePath ((</>), takeDirectory, splitFileName)
 import Distribution.Package
-import Distribution.Text (display, simpleParse)
+import Distribution.Parsec (simpleParsec)
+import Distribution.Pretty (prettyShow)
 import Options.Applicative hiding (action)
 import System.Directory as Directory
 import System.Environment
@@ -258,8 +258,8 @@ runBin ht sandbox exe args =
 buildExeTarget :: PackageName -> Target -> Action BuiltBinary
 buildExeTarget pkg target = case target of
     TargetExe name -> askBuiltExecutable pkg name
-    TargetAll -> askBuiltExecutable pkg $ display pkg
-    TargetAllExes -> askBuiltExecutable pkg $ display pkg
+    TargetAll -> askBuiltExecutable pkg $ prettyShow pkg
+    TargetAllExes -> askBuiltExecutable pkg $ prettyShow pkg
     TargetLib -> error "command can't be used with a \"lib\" target"
     TargetAllTests -> error "command can't be used with multiple \"test\" targets"
     TargetTest name -> askBuiltTestSuite pkg name
@@ -323,7 +323,7 @@ data Target
     deriving Show
 
 showTarget :: PackageName -> Target -> String
-showTarget pkg t = display pkg ++ case t of
+showTarget pkg t = prettyShow pkg ++ case t of
                 TargetAll -> ""
                 TargetLib -> ":lib"
                 TargetAllExes -> ":exe"
@@ -343,7 +343,7 @@ parseTarget = argument (eitherReader readTarget) (metavar "TARGET")
         [n, "test"] -> (, TargetAllTests) <$> readPackageName n
         [n, "test", e] -> (, TargetTest e) <$> readPackageName n
         _ -> Left $ "Error parsing target " ++ show s
-    readPackageName n = case simpleParse n of
+    readPackageName n = case simpleParsec n of
         Just p -> return p
         Nothing -> Left $ "Error parsing package name " ++ show n
 

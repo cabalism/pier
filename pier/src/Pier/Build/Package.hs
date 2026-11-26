@@ -1,11 +1,12 @@
 module Pier.Build.Package
     ( getPackageSourceDir
     , configurePackage
+    , flattenToDefaultFlags
     , parseCabalFileInDir
     ) where
 
 import Data.List.NonEmpty (NonEmpty(..))
-import Data.Semigroup
+import Data.Semigroup (sconcat)
 import Development.Shake
 import Development.Shake.FilePath
 import Distribution.Compiler
@@ -13,8 +14,7 @@ import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.PackageDescription.Parsec
 import Distribution.System (buildOS, buildArch)
-import Distribution.Text (display)
-import Distribution.Types.CondTree (CondBranch(..))
+import Distribution.Pretty (prettyShow)
 import Distribution.Version (withinRange)
 
 import qualified Data.HashMap.Strict as HM
@@ -25,7 +25,7 @@ import Pier.Core.Download
 
 downloadCabalPackage :: PackageIdentifier -> Action Artifact
 downloadCabalPackage pkg = do
-    let n = display pkg
+    let n = prettyShow pkg
     askDownload Download
         { downloadName = n <.> "tar.gz"
         , downloadUrlPrefix = "https://hackage.haskell.org/package/" ++ n
@@ -35,24 +35,31 @@ getPackageSourceDir :: PackageIdentifier -> Action Artifact
 getPackageSourceDir pkg = do
     tarball <- downloadCabalPackage pkg
     runCommandOutput outDir
-        $ message ("Unpacking " ++ display pkg)
+        $ message ("Unpacking " ++ prettyShow pkg)
         <> prog "tar" ["-xzf", pathIn tarball, "-C", takeDirectory outDir]
         <> input tarball
   where
-    outDir = "package/raw" </> display pkg
+    outDir = "package/raw" </> prettyShow pkg
 
-configurePackage :: BuildPlan -> Flags -> Artifact -> Action (PackageDescription, Artifact)
+-- | Returns the package's description, the directory containing its
+-- (configured) source, and the value that was chosen for each of its flags.
+configurePackage
+    :: BuildPlan -> Flags -> Artifact
+    -> Action (PackageDescription, Artifact, Flags)
 configurePackage plan flags packageSourceDir = do
     gdesc <- parseCabalFileInDir packageSourceDir
     let desc = flattenToDefaultFlags plan flags gdesc
-    let name = display (packageName desc)
+    let allFlags = flagAssignment flags gdesc
+    let name = prettyShow (packageName desc)
     case buildType desc of
         Configure -> do
             let configuredDir = name
             configuredPackage <- runCommandOutput configuredDir
                 $ shadow packageSourceDir configuredDir
                 <> message ("Configuring " ++ name)
-                <> withCwd configuredDir (progTemp (configuredDir </> "configure") [])
+                -- Run it with "sh", like Cabal does: tarballs from Hackage
+                -- don't preserve the executable bit.
+                <> withCwd configuredDir (prog "sh" ["configure"])
             let buildInfoFile = configuredPackage />
                                     (name <.> "buildinfo")
             buildInfoExists <- doesArtifactExist buildInfoFile
@@ -61,9 +68,9 @@ configurePackage plan flags packageSourceDir = do
                     hookedBI <- readHookedBuildInfoA buildInfoFile
                     return $ updatePackageDescription hookedBI desc
                 else return desc
-            return (desc', configuredPackage)
+            return (desc', configuredPackage, allFlags)
         -- Best effort: ignore custom setup scripts.
-        _ -> return (desc, packageSourceDir)
+        _ -> return (desc, packageSourceDir, allFlags)
 
 parseCabalFileInDir :: Artifact -> Action GenericPackageDescription
 parseCabalFileInDir dir = do
@@ -94,18 +101,29 @@ flattenToDefaultFlags
     :: BuildPlan -> Flags -> GenericPackageDescription -> PackageDescription
 flattenToDefaultFlags plan planFlags gdesc = let
     desc0 = packageDescription gdesc
-    -- Bias towards plan flags (since they override the defaults)
-    flags = planFlags `HM.union` HM.fromList [(flagName f, flagDefault f)
-                        | f <- genPackageFlags gdesc
-                        ]
+    flags = flagAssignment planFlags gdesc
     in desc0
         -- TODO: Nothing vs Nothing?
         { library = resolve plan flags <$> condLibrary gdesc
+        , subLibraries = map (\(n, l) -> (resolve plan flags l)
+                                            { libName = LSubLibName n })
+                            $ condSubLibraries gdesc
         , executables = map (\(n, e) -> (resolve plan flags e) { exeName = n })
                             $ condExecutables gdesc
         , testSuites = map (\(n, s) -> (resolve plan flags s) { testName = n })
                             $ condTestSuites gdesc
+        , benchmarks = map (\(n, b) -> (resolve plan flags b)
+                                            { benchmarkName = n })
+                            $ condBenchmarks gdesc
         }
+
+-- | The value of every flag of a package.
+flagAssignment :: Flags -> GenericPackageDescription -> Flags
+flagAssignment planFlags gdesc
+    -- Bias towards plan flags (since they override the defaults)
+    = planFlags `HM.union` HM.fromList [ (flagName f, flagDefault f)
+                                       | f <- genPackageFlags gdesc
+                                       ]
 
 resolve
     :: Semigroup a
@@ -126,7 +144,7 @@ resolve plan flags node
 isTrue :: BuildPlan -> HM.HashMap FlagName Bool -> Condition ConfVar -> Bool
 isTrue plan flags = loop
   where
-    loop (Var (Flag f))
+    loop (Var (PackageFlag f))
         | Just x <- HM.lookup f flags = x
         | otherwise = error $ "Unknown flag: " ++ show f
     loop (Var (Impl GHC range)) = withinRange (ghcVersion plan) range

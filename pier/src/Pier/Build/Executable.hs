@@ -10,7 +10,7 @@ import Data.Set (Set)
 import Development.Shake
 import Development.Shake.Classes
 import Distribution.Package (PackageName)
-import Distribution.Text (display)
+import Distribution.Pretty (prettyShow)
 import GHC.Generics (Generic(..))
 
 import Pier.Core.Artifact
@@ -24,11 +24,11 @@ data BuiltBinary = BuiltBinary
 
 
 data BuiltExecutableQ = BuiltExecutableQ PackageName String
-    deriving (Typeable, Eq, Generic, Hashable, Binary, NFData)
+    deriving (Eq, Generic, Hashable, Binary, NFData)
 type instance RuleResult BuiltExecutableQ = BuiltBinary
 
 instance Show BuiltExecutableQ where
-    show (BuiltExecutableQ p e) = "Executable " ++ e ++ " from " ++ display p
+    show (BuiltExecutableQ p e) = "Executable " ++ e ++ " from " ++ prettyShow p
 
 askBuiltExecutable :: PackageName -> String -> Action BuiltBinary
 askBuiltExecutable p e = askPersistent $ BuiltExecutableQ p e

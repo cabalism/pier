@@ -6,6 +6,7 @@ module Pier.Build.Config
     , Config(..)
     , Resolved(..)
     , resolvePackage
+    , canBuildPackage
     ) where
 
 import Control.Exception (throw)
@@ -15,7 +16,7 @@ import Data.Yaml
 import Development.Shake
 import Development.Shake.Classes
 import Distribution.Package
-import Distribution.Text (display)
+import Distribution.Pretty (prettyShow)
 import Distribution.Version
 import GHC.Generics hiding (packageName)
 
@@ -27,7 +28,7 @@ import Pier.Core.Artifact
 import Pier.Core.Persistent
 
 data PierYamlPath = PierYamlPath
-    deriving (Show, Eq, Typeable, Generic)
+    deriving (Show, Eq, Generic)
 instance Hashable PierYamlPath
 instance Binary PierYamlPath
 instance NFData PierYamlPath
@@ -50,7 +51,7 @@ data PierYaml = PierYaml
     , extraDeps :: [PackageIdentifier]
     , systemGhc :: Bool
     , yamlGhcOptions :: [String]
-    } deriving (Show, Eq, Typeable, Generic)
+    } deriving (Show, Eq, Generic)
 instance Hashable PierYaml
 instance Binary PierYaml
 instance NFData PierYaml
@@ -71,7 +72,7 @@ instance FromJSON PierYaml where
             }
 
 data PierYamlQ = PierYamlQ
-    deriving (Eq, Typeable, Generic)
+    deriving (Eq, Generic)
 instance Hashable PierYamlQ
 instance Binary PierYamlQ
 instance NFData PierYamlQ
@@ -114,21 +115,24 @@ askConfig = do
         }
 
 data Resolved
-    = Builtin PackageId
+    = Builtin PackageId UnitId
     | Hackage PackageId Flags
     -- TODO: flags for local packages as well
     | Local Artifact PackageId
-    deriving (Show,Typeable,Eq,Generic)
+    deriving (Show,Eq,Generic)
 instance Hashable Resolved
 instance Binary Resolved
 instance NFData Resolved
 
+-- | Whether this is a package that we know how to build from source.
+canBuildPackage :: Config -> PackageName -> Bool
+canBuildPackage conf n
+    = HM.member n (localPackages conf)
+        || HM.member n (configExtraDeps conf)
+        || HM.member n (planPackages $ plan conf)
+
 resolvePackage :: Config -> PackageName -> Resolved
 resolvePackage conf n
-    -- TODO: nicer syntax
-    -- core packages can't be overridden.  (TODO: is this right?)
-    | Just v <- HM.lookup n (corePackageVersions $ plan conf)
-                = Builtin $ PackageIdentifier n v
     | Just (a, v) <- HM.lookup n (localPackages conf)
                 = Local a $ PackageIdentifier n v
     -- Extra-deps override packages in the build plan:
@@ -137,4 +141,8 @@ resolvePackage conf n
     | Just p <- HM.lookup n (planPackages $ plan conf)
                 = Hackage (PackageIdentifier n $ planPackageVersion p)
                           (planPackageFlags p)
-    | otherwise = error $ "Couldn't find package " ++ show (display n)
+    -- Snapshots don't list the packages that ship with GHC, so anything
+    -- that's not mentioned explicitly falls back to the global package DB.
+    | Just (v, u) <- HM.lookup n (ghcCorePackages $ configGhc conf)
+                = Builtin (PackageIdentifier n v) u
+    | otherwise = error $ "Couldn't find package " ++ show (prettyShow n)

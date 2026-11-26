@@ -1,0 +1,78 @@
+cabal-version: 1.12
+
+name:           pier
+version:        0.3.0.0
+synopsis:       Yet another Haskell build system.
+description:    Pier is a command-line tool for building Haskell projects.  It is
+                similar in purpose to <https://www.haskellstack.org Stack>,
+                but explores a different design:
+                .
+                * Pier implements the fine-grained Haskell build logic from (nearly)
+                  scratch.  In contrast, Stack relies on Cabal to implement most of its
+                  build steps, giving it a more coarse control over the build.
+                * Pier uses general-purpose libraries for implementing build systems, namely
+                  <https://shakebuild.com Shake> and <https://hackage.haskell.org/package/pier-core pier-core>.
+                .
+                For more information, see the official <https://github.com/judah/pier/blob/master/Readme.md documentation>.
+category:       Development
+homepage:       https://github.com/judah/pier#readme
+bug-reports:    https://github.com/judah/pier/issues
+maintainer:     judah.jacobson@gmail.com
+license:        BSD3
+license-file:   LICENSE
+build-type:     Simple
+
+source-repository head
+  type: git
+  location: https://github.com/judah/pier
+
+executable pier
+  main-is: Main.hs
+  other-modules:
+      Pier.Build.CFlags
+      Pier.Build.Components
+      Pier.Build.Config
+      Pier.Build.ConfiguredPackage
+      Pier.Build.Executable
+      Pier.Build.Hooks
+      Pier.Build.Module
+      Pier.Build.Package
+      Pier.Build.Stackage
+      Pier.Build.TargetInfo
+      Pier.Orphans
+      Paths_pier
+  hs-source-dirs:
+      src
+  default-extensions:
+      BangPatterns
+      DeriveGeneric
+      FlexibleContexts
+      LambdaCase
+      MultiWayIf
+      NondecreasingIndentation
+      ScopedTypeVariables
+      StandaloneDeriving
+      TupleSections
+      TypeFamilies
+      TypeOperators
+      TypeSynonymInstances
+  ghc-options: -threaded -with-rtsopts=-I0
+  build-depends:
+      Cabal-syntax >=3.14 && <3.20
+    , aeson >=2.1 && <2.3
+    , base >=4.18 && <5
+    , binary >=0.8 && <0.9
+    , containers >=0.6 && <0.9
+    , directory >=1.3.1 && <1.4
+    , hashable >=1.4 && <1.6
+    , optparse-applicative
+    , pier-core ==0.3.*
+    , shake >=0.19 && <0.20
+    , split >=0.2 && <0.3
+    , text >=2.0 && <2.2
+    , transformers >=0.5 && <0.7
+    , unordered-containers >=0.2 && <0.3
+    , yaml >=0.11 && <0.12
+  default-language: Haskell2010
+  if os(darwin)
+    ghc-options: -optP-Wno-nonportable-include-path

@@ -30,7 +30,7 @@ data Download = Download
     { downloadUrlPrefix :: String
     , downloadName :: FilePath
     }
-    deriving (Typeable, Eq, Generic)
+    deriving (Eq, Generic)
 
 instance Show Download where
     show d = "Download " ++ show (downloadName d)

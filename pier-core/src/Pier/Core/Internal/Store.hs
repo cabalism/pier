@@ -101,10 +101,10 @@ hashExternalFile = fmap hash . B.readFile
 
 -- | Version number of artifacts being generated.
 newtype ArtifactVersion = ArtifactVersion Int
-    deriving (Show,Typeable,Eq,Hashable,Binary,NFData,Generic)
+    deriving (Show,Eq,Hashable,Binary,NFData,Generic)
 
 data GetArtifactVersion = GetArtifactVersion
-    deriving (Show,Typeable,Eq,Hashable,Binary,NFData,Generic)
+    deriving (Show,Eq,Hashable,Binary,NFData,Generic)
 type instance RuleResult GetArtifactVersion = ArtifactVersion
 
 artifactVersionRule :: Rules ()

@@ -1,4 +1,5 @@
-resolver: lts-12.8
+resolver: nightly-2026-11-25
+system-ghc: true
 
 packages:
   - 'pier'
