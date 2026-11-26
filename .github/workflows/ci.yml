@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The compiler that builds pier itself; keep in step with `with-compiler`
+  # in cabal.project.
+  PIER_GHC: 9.14.1
+  # The compiler of the snapshot named by `resolver` in the pier.yaml files.
+  # Those files set `system-ghc: true`, so pier looks for `ghc-<version>` on
+  # the PATH.
+  SNAPSHOT_GHC: 9.12.4
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev zlib1g-dev
+
+      - name: Install GHC ${{ env.PIER_GHC }} and cabal
+        id: setup
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: ${{ env.PIER_GHC }}
+          cabal-version: latest
+
+      - name: Install GHC ${{ env.SNAPSHOT_GHC }} for the snapshot
+        run: |
+          ghcup install ghc "$SNAPSHOT_GHC"
+          echo "$(dirname "$(ghcup whereis ghc "$SNAPSHOT_GHC")")" >> "$GITHUB_PATH"
+          echo "$HOME/.ghcup/bin" >> "$GITHUB_PATH"
+
+      - name: Check the compilers
+        run: |
+          "ghc-$PIER_GHC" --version
+          "ghc-$SNAPSHOT_GHC" --version
+          "ghc-pkg-$SNAPSHOT_GHC" --version
+          cabal --version
+
+      # Build pier with cabal.
+
+      - name: Plan the cabal build
+        run: |
+          cabal update
+          cabal build all --dry-run
+
+      - name: Restore the cabal store
+        uses: actions/cache/restore@v4
+        id: cabal-cache
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-ghc-${{ env.PIER_GHC }}-${{ hashFiles('dist-newstyle/cache/plan.json') }}
+          restore-keys: cabal-${{ runner.os }}-ghc-${{ env.PIER_GHC }}-
+
+      - name: Build pier's dependencies
+        run: cabal build all --only-dependencies
+
+      - name: Save the cabal store
+        if: steps.cabal-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: ${{ steps.cabal-cache.outputs.cache-primary-key }}
+
+      # cabal.project turns on -Wall -Werror for both packages.
+      - name: Build pier
+        run: |
+          cabal build all
+          echo "PIER=$(cabal list-bin pier)" >> "$GITHUB_ENV"
+
+      # Run pier.  Its artifacts are content-addressed, so any earlier cache
+      # is a good starting point.
+
+      - name: Restore pier's shared cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.pier
+          key: pier-${{ runner.os }}-ghc-${{ env.SNAPSHOT_GHC }}-${{ github.sha }}
+          restore-keys: pier-${{ runner.os }}-ghc-${{ env.SNAPSHOT_GHC }}-
+
+      - name: Build some sample packages
+        run: |
+          "$PIER" build -j4 \
+              --keep-going \
+              --pier-yaml=test-package-config.yaml \
+              $(cat .github/test-packages.txt)
+
+      - name: Build pier with pier
+        run: |
+          "$PIER" build -j4
+
+      - name: Run hlint
+        run: |
+          "$PIER" run -j4 hlint --sandbox "$PWD/pier/src"
+          "$PIER" run hlint pier/src
+
+      - name: Run a test suite
+        run: |
+          "$PIER" test split
+          "$PIER" test split:test:split-tests
+
+      - name: Build packages with build-type Hooks
+        working-directory: hooks-test
+        run: |
+          "$PIER" build -j4
+
+      - name: Build the example
+        run: |
+          echo "system-ghc: true" >> example/pier.yaml
+          "$PIER" build --pier-yaml=example/pier.yaml text unix-compat
+
+      # TODO: add more extensive testing
+      - name: Build without the shared cache
+        run: |
+          "$PIER" --pier-yaml=example/pier.yaml clean-all
+          "$PIER" --pier-yaml=example/pier.yaml build --no-shared-cache network split
+
+      - name: Save pier's shared cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.pier
+          key: pier-${{ runner.os }}-ghc-${{ env.SNAPSHOT_GHC }}-${{ github.sha }}
