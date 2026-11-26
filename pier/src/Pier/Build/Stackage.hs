@@ -93,8 +93,8 @@ planUrlPrefix (PlanName name)
     | "nightly-" `List.isPrefixOf` name = nightlyBuildPlansUrl
     | otherwise = error $ "Unrecognized plan name " ++ show name
   where
-    ltsBuildPlansUrl = "https://raw.githubusercontent.com/fpco/lts-haskell/master/"
-    nightlyBuildPlansUrl = "https://raw.githubusercontent.com/fpco/stackage-nightly/master/"
+    ltsBuildPlansUrl = "https://raw.githubusercontent.com/commercialhaskell/lts-haskell/master/"
+    nightlyBuildPlansUrl = "https://raw.githubusercontent.com/commercialhaskell/stackage-nightly/master/"
 
 newtype ReadPlan = ReadPlan PlanName
     deriving (Typeable,Eq,Hashable,Binary,NFData,Generic)
@@ -243,7 +243,7 @@ platformKey = case buildPlatform of
     _ -> error $ "Unrecognized platform: " ++ Cabal.display buildPlatform
 
 setupUrl :: String
-setupUrl = "https://raw.githubusercontent.com/fpco/stackage-content/master/stack"
+setupUrl = "https://raw.githubusercontent.com/commercialhaskell/stackage-content/master/stack"
 
 downloadAndInstallGHC
     :: Version -> Action InstalledGhc

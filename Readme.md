@@ -104,7 +104,7 @@ extra-deps:
 
 ### system-ghc
 By default, pier downloads and installs its own, local copy of GHC from
-`github.com/stackage`.  To override this behavior and use a GHC that's already
+`github.com/commercialhaskell`.  To override this behavior and use a GHC that's already
 installed on the system, set:
 
 ```
@@ -259,8 +259,8 @@ If necessary, `pier clean-all` will delete the `_pier` folder (and thus wipe out
 
 `pier` implements nearly all build logic itself, including: configuration, dependency tracking, and invocation of command-line programs such as `ghc` and `ghc-pkg`.  It uses Cabal/Hackage/Stackage in the follow ways:
 
-- Downloads Stackage's build plans from `github.com/fpco`, and uses them to get the version numbers for the packages in that plan and for GHC.
-- Downloads GHC releases from `github.com/commercialhaskell`, getting the exact download location from a file hosted by `github.com/stackage`.
+- Downloads Stackage's build plans from `github.com/commercialhaskell`, and uses them to get the version numbers for the packages in that plan and for GHC.
+- Downloads GHC releases from `github.com/commercialhaskell`, getting the exact download location from a file also hosted there.
 - Downloads individual Haskell packages directly from Hackage.
 - Uses the `Cabal` library to parse the `.cabal` file format for each package.
 
